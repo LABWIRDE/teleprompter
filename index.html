@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Телепромптер</title>
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#111}
+#cam.mirror{transform:scaleX(-1)}
+/* текстовое окно у верхнего края — ближе к камере телефона */
+#prompt{position:fixed;left:0;right:0;top:env(safe-area-inset-top);height:var(--ph,45%);overflow:hidden;
+  background:rgba(0,0,0,var(--bgop,.55));
+  -webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
+#scroller{padding:0 6vw;will-change:transform}
+#txt{white-space:pre-wrap;font-weight:600;font-size:var(--fs,34px);line-height:1.35;text-align:center;
+  padding-top:var(--lead,10px);padding-bottom:100vh}
+#prompt.flip #scroller{transform-origin:center}
+#prompt.flipx #txt{transform:scaleX(-1)}
+#marker{position:absolute;left:0;right:0;top:var(--lead,10px);height:0;border-top:2px dashed rgba(255,216,74,.6);pointer-events:none}
+/* нижняя панель */
+#bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+  display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;
+  background:linear-gradient(transparent,rgba(0,0,0,.75) 35%)}
+.btn{min-height:48px;min-width:48px;padding:0 16px;border:0;border-radius:24px;background:rgba(255,255,255,.16);backdrop-filter:blur(6px);cursor:pointer}
+.btn:focus-visible{outline:2px solid #ffd84a;outline-offset:2px}
+#rec{width:68px;height:68px;border-radius:50%;padding:0;background:transparent;border:4px solid #fff;display:grid;place-items:center}
+#rec i{display:block;width:48px;height:48px;border-radius:50%;background:#e5322d;transition:.2s}
+#rec.on i{width:26px;height:26px;border-radius:6px}
+#time{position:fixed;top:calc(8px + env(safe-area-inset-top));right:12px;padding:4px 10px;border-radius:12px;background:#e5322d;font-variant-numeric:tabular-nums;display:none;z-index:5}
+#time.on{display:block}
+#count{position:fixed;inset:0;display:none;place-items:center;font-size:30vw;font-weight:800;text-shadow:0 4px 30px #000;z-index:6;pointer-events:none}
+#count.on{display:grid}
+/* панели */
+.sheet{position:fixed;inset:0;background:rgba(10,12,16,.96);z-index:10;display:none;flex-direction:column;padding:calc(14px + env(safe-area-inset-top)) 16px calc(14px + env(safe-area-inset-bottom));gap:12px;overflow:auto}
+.sheet.on{display:flex}
+.sheet h2{margin:0;font-size:20px}
+textarea{-webkit-user-select:text;user-select:text;flex:1;min-height:40vh;width:100%;padding:12px;border-radius:12px;border:1px solid #333;background:#16191f;font-size:17px;line-height:1.5}
+.row{display:grid;grid-template-columns:9em minmax(0,1fr) 3.5em;gap:10px;align-items:center}
+.row output{text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#ffd84a;height:32px}
+.chk{display:flex;gap:10px;align-items:center;min-height:40px}
+.chk input{width:22px;height:22px;accent-color:#ffd84a}
+select{min-height:44px;border-radius:10px;background:#16191f;border:1px solid #333;padding:0 10px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.primary{background:#ffd84a;color:#111;font-weight:700}
+#msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:88vw;padding:16px 18px;border-radius:14px;background:#1d2128;display:none;z-index:20;text-align:center}
+#msg.on{display:block}
+#takes a{color:#ffd84a;display:block;padding:10px 0;word-break:break-all}
+.hint{font-size:13px;opacity:.7;margin:0}
+</style>
+</head>
+<body>
+<video id="cam" autoplay playsinline muted></video>
+
+<div id="prompt"><div id="marker"></div><div id="scroller"><div id="txt"></div></div></div>
+<div id="time">00:00</div>
+<div id="count">3</div>
+
+<div id="bar">
+  <button class="btn" id="bEdit" aria-label="Текст">✎ Текст</button>
+  <button class="btn" id="bPlay" aria-label="Пуск прокрутки">▶</button>
+  <button id="rec" aria-label="Запись"><i></i></button>
+  <button class="btn" id="bSet" aria-label="Настройки">⚙</button>
+  <button class="btn" id="bTakes" aria-label="Записи">🎞 <span id="nTakes">0</span></button>
+</div>
+
+<section class="sheet" id="sEdit">
+  <h2>Текст для чтения</h2>
+  <textarea id="ta" placeholder="Вставьте или напишите сюда текст…"></textarea>
+  <div class="actions"><button class="btn primary" id="saveTxt">Готово</button><button class="btn" id="clrTxt">Очистить</button></div>
+</section>
+
+<section class="sheet" id="sSet">
+  <h2>Настройки</h2>
+  <div class="row"><label for="spd">Скорость</label><input type="range" id="spd" min="5" max="200" value="40"><output id="oSpd"></output></div>
+  <div class="row"><label for="fs">Размер шрифта</label><input type="range" id="fs" min="18" max="80" value="34"><output id="oFs"></output></div>
+  <div class="row"><label for="ph">Высота окна</label><input type="range" id="ph" min="20" max="100" value="45"><output id="oPh"></output></div>
+  <div class="row"><label for="bgop">Затемнение</label><input type="range" id="bgop" min="0" max="95" value="55"><output id="oBg"></output></div>
+  <div class="row"><label for="cd">Отсчёт, сек</label><input type="range" id="cd" min="0" max="10" value="3"><output id="oCd"></output></div>
+  <label class="chk"><input type="checkbox" id="autoScroll" checked> Прокрутка стартует вместе с записью</label>
+  <label class="chk"><input type="checkbox" id="flipx"> Зеркальный текст (для стеклянного телесуфлёра)</label>
+  <label class="chk"><input type="checkbox" id="mirror" checked> Зеркалить превью фронтальной камеры</label>
+  <div class="row"><label for="camSel">Камера</label><select id="camSel" style="grid-column:2/4"><option value="user">Фронтальная</option><option value="environment">Основная</option></select></div>
+  <div class="row"><label for="qual">Качество</label><select id="qual" style="grid-column:2/4"><option value="1280x720">720p</option><option value="1920x1080" selected>1080p</option></select></div>
+  <p class="hint">Пробел — пауза прокрутки, ↑/↓ — скорость. Во время прокрутки текст можно двигать пальцем.</p>
+  <div class="actions"><button class="btn primary" id="closeSet">Готово</button></div>
+</section>
+
+<section class="sheet" id="sTakes">
+  <h2>Записанные дубли</h2>
+  <p class="hint">Нажмите на дубль, чтобы сохранить файл. Дубли живут, пока открыта страница.</p>
+  <div id="takes"></div>
+  <div class="actions"><button class="btn primary" id="closeTakes">Закрыть</button></div>
+</section>
+
+<div id="msg"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cam=$('cam'),prompt=$('prompt'),scroller=$('scroller'),txt=$('txt'),root=document.documentElement;
+const store={get(k,d){try{const v=localStorage.getItem('tp_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('tp_'+k,JSON.stringify(v))}catch(e){}}};
+
+const SAMPLE='Здравствуйте!\n\nЭто пример текста для телепромптера. Нажмите «✎ Текст», чтобы вставить свой.\n\nСмотрите в камеру — она прямо над этими строками. Пунктирная линия показывает, где читать.\n\nКрасная кнопка запускает запись, после отсчёта текст поедет сам. Скорость и размер шрифта — в настройках ⚙.\n\nУдачной съёмки!';
+let text=store.get('text',SAMPLE);
+txt.textContent=text;
+
+/* ---------- настройки ---------- */
+const S={spd:40,fs:34,ph:45,bgop:55,cd:3,autoScroll:true,flipx:false,mirror:true,camSel:'user',qual:'1920x1080',...store.get('set',{})};
+function applySet(){
+  root.style.setProperty('--fs',S.fs+'px');
+  root.style.setProperty('--ph',S.ph+'%');
+  root.style.setProperty('--bgop',S.bgop/100);
+  prompt.classList.toggle('flipx',S.flipx);
+  cam.classList.toggle('mirror',S.mirror&&S.camSel==='user');
+  $('oSpd').textContent=S.spd;$('oFs').textContent=S.fs;$('oPh').textContent=S.ph+'%';$('oBg').textContent=S.bgop+'%';$('oCd').textContent=S.cd;
+  store.set('set',S);
+}
+for(const k of ['spd','fs','ph','bgop','cd']){const el=$(k);el.value=S[k];el.oninput=()=>{S[k]=+el.value;applySet()}}
+for(const k of ['autoScroll','flipx','mirror']){const el=$(k);el.checked=S[k];el.onchange=()=>{S[k]=el.checked;applySet()}}
+for(const k of ['camSel','qual']){const el=$(k);el.value=S[k];el.onchange=()=>{S[k]=el.value;applySet();startCam()}}
+applySet();
+
+/* ---------- камера ---------- */
+let stream=null;
+async function startCam(){
+  if(recorder&&recorder.state==='recording')return;
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  const [w,h]=S.qual.split('x').map(Number);
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:S.camSel,width:{ideal:w},height:{ideal:h}},
+      audio:{echoCancellation:true,noiseSuppression:true}
+    });
+    cam.srcObject=stream;
+  }catch(e){
+    say('Нет доступа к камере или микрофону.<br><br>Разрешите доступ в браузере. Страница должна быть открыта по https:// (или как локальный файл на компьютере).<br><br><small>'+String(e.name||e)+'</small>');
+  }
+}
+
+/* ---------- прокрутка ---------- */
+let pos=0,playing=false,last=0;
+function setPos(p){pos=Math.max(0,Math.min(p,txt.offsetHeight-innerHeight));scroller.style.transform='translateY('+(-pos)+'px)'}
+function tick(t){
+  if(playing){const dt=last?(t-last)/1000:0;setPos(pos+S.spd*dt*(S.fs/34));}
+  last=t;requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+function play(on){playing=on;$('bPlay').textContent=on?'❚❚':'▶';keepAwake()}
+$('bPlay').onclick=()=>play(!playing);
+
+// перетаскивание текста пальцем
+let drag=null;
+prompt.addEventListener('pointerdown',e=>{drag={y:e.clientY,p:pos};prompt.setPointerCapture(e.pointerId)});
+prompt.addEventListener('pointermove',e=>{if(drag)setPos(drag.p-(e.clientY-drag.y))});
+prompt.addEventListener('pointerup',()=>drag=null);
+prompt.addEventListener('pointercancel',()=>drag=null);
+prompt.addEventListener('wheel',e=>{e.preventDefault();setPos(pos+e.deltaY)},{passive:false});
+
+addEventListener('keydown',e=>{
+  if(document.querySelector('.sheet.on'))return;
+  if(e.code==='Space'){e.preventDefault();play(!playing)}
+  if(e.key==='ArrowUp'){S.spd=Math.min(200,S.spd+5);$('spd').value=S.spd;applySet()}
+  if(e.key==='ArrowDown'){S.spd=Math.max(5,S.spd-5);$('spd').value=S.spd;applySet()}
+});
+
+/* ---------- запись ---------- */
+let recorder=null,chunks=[],t0=0,timer=null,takes=[];
+function pickMime(){
+  const list=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return list.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+}
+async function countdown(n){
+  const c=$('count');
+  for(let i=n;i>0;i--){c.textContent=i;c.classList.add('on');await new Promise(r=>setTimeout(r,1000))}
+  c.classList.remove('on');
+}
+let busy=false;
+$('rec').onclick=async()=>{
+  if(busy)return;
+  if(recorder&&recorder.state==='recording'){recorder.stop();return}
+  if(!stream){await startCam();if(!stream)return}
+  if(!window.MediaRecorder){say('Этот браузер не умеет записывать видео. Откройте страницу в Chrome.');return}
+  busy=true;
+  setPos(0);play(false);
+  await countdown(S.cd);
+  busy=false;
+  const mime=pickMime();
+  chunks=[];
+  recorder=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8e6}:{});
+  recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  recorder.onstop=()=>{
+    clearInterval(timer);$('time').classList.remove('on');$('rec').classList.remove('on');play(false);
+    const type=recorder.mimeType||mime||'video/webm';
+    const blob=new Blob(chunks,{type});
+    const ext=type.includes('mp4')?'mp4':'webm';
+    const d=new Date(),p=n=>String(n).padStart(2,'0');
+    const name=`take_${p(d.getDate())}.${p(d.getMonth()+1)}.${String(d.getFullYear()).slice(2)}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`;
+    takes.unshift({name,blob,url:URL.createObjectURL(blob),dur:fmt((Date.now()-t0)/1000),size:(blob.size/1048576).toFixed(1)});
+    renderTakes();
+    const t=takes[0];
+    say(`Дубль записан (${t.dur}).<br><br>`+(canShare(t)?`<button class="btn primary" id="msgShare">Сохранить в Фото / Поделиться</button><br><br>`:'')+`<a href="${t.url}" download="${t.name}" style="color:#ffd84a">Скачать файл</a>`);
+    if(canShare(t))$('msgShare').onclick=()=>shareTake(t);
+  };
+  recorder.start(1000);
+  t0=Date.now();$('rec').classList.add('on');$('time').classList.add('on');
+  timer=setInterval(()=>$('time').textContent=fmt((Date.now()-t0)/1000),250);
+  if(S.autoScroll)play(true);
+  keepAwake();
+};
+function fmt(s){s=Math.floor(s);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function renderTakes(){
+  $('nTakes').textContent=takes.length;
+  const box=$('takes');box.textContent='';
+  if(!takes.length){box.innerHTML='<p class="hint">Пока нет записей.</p>';return}
+  for(const t of takes){
+    const a=document.createElement('a');a.href=t.url;a.download=t.name;a.textContent=`⬇ ${t.name} · ${t.dur} · ${t.size} МБ`;box.appendChild(a);
+    if(canShare(t)){const b=document.createElement('button');b.className='btn';b.textContent='Сохранить в Фото / Поделиться';b.onclick=()=>shareTake(t);box.appendChild(b)}
+  }
+}
+function fileOf(t){return new File([t.blob],t.name,{type:t.blob.type})}
+function canShare(t){try{return !!(navigator.canShare&&navigator.canShare({files:[fileOf(t)]}))}catch(e){return false}}
+async function shareTake(t){try{await navigator.share({files:[fileOf(t)]})}catch(e){if(e.name!=='AbortError')say('Не получилось поделиться. Используйте «Скачать файл».')}}
+renderTakes();
+
+/* ---------- экран не гаснет ---------- */
+let lock=null;
+async function keepAwake(){try{if('wakeLock' in navigator&&!lock){lock=await navigator.wakeLock.request('screen');lock.onrelease=()=>lock=null}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')keepAwake()});
+
+/* ---------- панели ---------- */
+const open=id=>{document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'));if(id)$(id).classList.add('on')};
+$('bEdit').onclick=()=>{$('ta').value=text;open('sEdit');play(false)};
+$('saveTxt').onclick=()=>{text=$('ta').value;txt.textContent=text||' ';store.set('text',text);setPos(0);open()};
+$('clrTxt').onclick=()=>{$('ta').value='';$('ta').focus()};
+$('bSet').onclick=()=>open('sSet');
+$('closeSet').onclick=()=>open();
+$('bTakes').onclick=()=>open('sTakes');
+$('closeTakes').onclick=()=>open();
+
+function say(html,keep){const m=$('msg');m.innerHTML=html+'<br><br><button class="btn" id="msgOk">OK</button>';m.classList.add('on');$('msgOk').onclick=()=>m.classList.remove('on')}
+
+startCam();
+}
+</script>
+</body>
+</html>
